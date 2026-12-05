@@ -217,6 +217,11 @@ nav button.sel{color:var(--brand)}
 .field-more .field-workboard{padding-top:14px}
 .field-workboard .wb-head{padding-top:18px}
 @media(min-width:680px){.field-launches .launch{min-height:102px}.field-launches .launch strong{font-size:23px}}
+.mat-optional{margin:14px 0 0}
+.mat-optional>summary{padding:12px 10px;min-height:44px;cursor:pointer;font-size:13px;font-weight:700;background:var(--bg);border-radius:10px}
+.mat-optional>summary span{margin-left:8px;color:var(--sub);font-weight:500}
+.mat-adjust-label{font-size:13px;font-weight:700;margin:14px 0 7px}
+.mat-adjust-label[hidden]{display:none}
 </style>
 <style>
 .dash{margin:16px 0}.dash h2{font-size:20px;letter-spacing:-.04em;margin:0 0 5px}.dash p{margin:5px 0 12px;color:var(--sub);font-size:13px}
@@ -480,29 +485,32 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
   <div class="modal">
     <div class="mtitle" id="matTitle">원재료 매입</div>
     <div class="mdesc" id="matDesc"></div>
-    <label class="f">원재료</label>
+    <label class="f" for="matSelect">품목</label>
     <select id="matSelect" onchange="onMatSelectChange()"></select>
     <div class="mseg" id="matModeSeg" style="display:none">
       <button type="button" data-m="delta" onclick="setMatAdjMode('delta')">± 증감</button>
       <button type="button" data-m="set" class="sel" onclick="setMatAdjMode('set')">= 직접 입력</button>
     </div>
-    <label class="f" id="matQtyLabel">매입 수량</label>
+    <label class="f" id="matQtyLabel" for="matQty">수량</label>
     <input id="matQty" type="number" inputmode="decimal" step="0.1" placeholder="0" oninput="updateMatPreview()">
     <div id="matPreview" class="mpreview"></div>
-    <div id="matBuyWrap">
+    <details id="matBuyWrap" class="mat-optional">
+      <summary>상세 입력 <span id="matDateShort"></span></summary>
       <label class="f" for="matSupplier">공급처 (선택)</label>
       <input id="matSupplier" type="text" maxlength="100" placeholder="공급처 이름">
-      <label class="f">단가 (원, 선택 — 입력하면 평균단가가 자동으로 갱신됩니다)</label>
+      <label class="f" for="matPrice">단가 (원, 선택)</label>
+      <p class="hint">입력한 단가는 원재료 평균단가에 반영돼요.</p>
       <input id="matPrice" type="number" inputmode="decimal" placeholder="예) 15000">
-      <label class="f">입고일</label>
+      <label class="f" for="matDate">입고일</label>
       <div class="datebar">
         <button type="button" class="dq" onclick="setMatDate(0)">오늘</button>
         <button type="button" class="dq" onclick="setMatDate(-1)">어제</button>
-        <input id="matDate" type="date">
+        <input id="matDate" type="date" oninput="refreshMatDateLabel()">
       </div>
-    </div>
-    <label class="f" id="matReasonLabel">메모 (선택)</label>
-    <input id="matReason" type="text" placeholder="예) OO축산 매입">
+      <label class="f" for="matReason">메모 (선택)</label>
+      <input id="matReason" type="text" placeholder="필요한 내용만 적어요">
+    </details>
+    <div class="mat-adjust-label" id="matReasonLabel">조정 사유 (필수)</div>
     <div class="chips" id="matReasonChips" style="display:none"></div>
     <input id="matReasonOther" type="text" placeholder="사유를 직접 입력하세요" style="display:none;margin-top:8px">
     <div id="matErr" class="merr"></div>
@@ -1162,20 +1170,22 @@ async function commitMatBuy(id, qty, unitPrice, entry){
 }
 function openMatModal(mode){
   matModalMode = mode;
-  document.getElementById('matTitle').textContent = mode==='buy' ? '원재료 매입' : '원재료 조정';
+  document.getElementById('matTitle').textContent = mode==='buy' ? '입고 기록' : '원재료 조정';
   document.getElementById('matDesc').textContent = mode==='buy'
-    ? '입고된 원재료 수량을 재고에 더합니다.'
+    ? '품목을 고르고 들어온 수량을 적으세요.'
     : '폐기·시식 증정·실사 차이 등을 기록합니다. = 직접 입력은 세어본 수량 그대로, ± 증감은 감소를 음수로 입력하세요.';
   document.getElementById('matModeSeg').style.display = mode==='adj' ? 'flex' : 'none';
-  document.getElementById('matReasonLabel').textContent = mode==='buy' ? '메모 (선택)' : '조정 사유 (필수)';
-  document.getElementById('matSelect').innerHTML = sortedMaterials().map(m=>`<option value="${m.id}">${esc(m.name)} (${esc(m.unit)})</option>`).join('');
+  document.getElementById('matReasonLabel').hidden = mode==='buy';
+  document.getElementById('matSelect').innerHTML = (mode==='buy' ? '<option value="" disabled selected>품목 선택</option>' : '') + sortedMaterials().map(m=>`<option value="${m.id}">${esc(m.name)} (${esc(m.unit)})</option>`).join('');
   document.getElementById('matQty').value='';
   document.getElementById('matPrice').value='';
   document.getElementById('matSupplier').value='';
   document.getElementById('matDate').value=todayISO();   // 입고일 기본값 = 오늘
-  document.getElementById('matBuyWrap').style.display = mode==='buy' ? 'block' : 'none';
+  const matMore=document.getElementById('matBuyWrap');
+  matMore.open=false;
+  matMore.style.display=mode==='buy' ? 'block' : 'none';
+  refreshMatDateLabel();
   document.getElementById('matReason').value='';
-  document.getElementById('matReason').style.display = mode==='buy' ? 'block' : 'none';
   document.getElementById('matReasonChips').style.display = mode==='buy' ? 'none' : 'flex';
   document.getElementById('matReasonOther').style.display='none';
   document.getElementById('matReasonOther').value='';
@@ -1192,7 +1202,7 @@ function setMatAdjMode(m){
   matAdjMode=m;
   document.querySelectorAll('#matModeSeg button').forEach(b=>b.classList.toggle('sel',b.dataset.m===m));
   if(matModalMode!=='adj'){
-    document.getElementById('matQtyLabel').textContent='매입 수량';
+    updateMatBuyQtyLabel();
     document.getElementById('matQty').value='';
   }else if(m==='set'){
     document.getElementById('matQtyLabel').textContent='설정 수량 (현재고를 이 값으로 변경)';
@@ -1203,7 +1213,19 @@ function setMatAdjMode(m){
   }
   updateMatPreview();
 }
-function onMatSelectChange(){ if(matModalMode==='adj') setMatAdjMode(matAdjMode); }
+function onMatSelectChange(){
+  if(matModalMode==='adj') setMatAdjMode(matAdjMode);
+  else updateMatBuyQtyLabel();
+}
+function updateMatBuyQtyLabel(){
+  const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
+  document.getElementById('matQtyLabel').textContent=m?.unit ? '수량 ('+m.unit+')' : '수량';
+}
+function refreshMatDateLabel(){
+  const input=document.getElementById('matDate');
+  const value=input.value||todayISO();
+  document.getElementById('matDateShort').textContent=(value===todayISO()?'오늘 · ':value===isoDate(-1)?'어제 · ':'')+value.slice(5).replace('-','.');
+}
 function updateMatPreview(){
   const el=document.getElementById('matPreview');
   if(matModalMode!=='adj'){ el.textContent=''; return; }
@@ -1227,6 +1249,7 @@ async function saveMatModal(){
     memo = matReasonSel==='기타' ? document.getElementById('matReasonOther').value.trim() : (matReasonSel||'');
   }
   const err=document.getElementById('matErr');
+  if(matModalMode==='buy' && !state.materials.some(m=>m.id===id)){err.textContent='입고할 품목을 선택하세요';return;}
   const isSet = matModalMode==='adj' && matAdjMode==='set';
   if(isSet){
     if(isNaN(qRaw)||qRaw<0){ err.textContent='0 이상의 실제 수량을 입력하세요'; return; }
@@ -1807,7 +1830,7 @@ function fillQuickEntry(){
   if(/입고|매입/.test(text)&&/kg|킬로|키로/.test(unit)){
     const ms=resolveQuickRaw(flat,state.materials);
     if(ms.length!==1||!['kg','킬로그램'].includes(ms[0].unit)){err.textContent='kg 단위로 등록된 원재료 이름 하나를 정확히 적어 주세요.';return;}
-    openMatModal('buy');document.getElementById('matSelect').value=ms[0].id;document.getElementById('matQty').value=q;document.getElementById('matDate').value=day;return;
+    openMatModal('buy');document.getElementById('matSelect').value=ms[0].id;document.getElementById('matQty').value=q;document.getElementById('matDate').value=day;updateMatBuyQtyLabel();refreshMatDateLabel();return;
   }
   const ps=state.products.filter(p=>flat.includes(p.name.replace(/\s/g,''))).sort((a,b)=>b.name.length-a.name.length);
   if(!ps.length||(ps.length>1&&!ps.slice(1).every(p=>ps[0].name.includes(p.name)))){err.textContent='등록된 제품 이름 하나를 정확히 적어 주세요.';return;}
@@ -2253,7 +2276,7 @@ function todayISO(){ return isoDate(0); }
 /* 이력에 남기는 날짜 표시(MM.DD) — 모든 기록이 같은 형식을 쓰도록 이 함수만 거친다 */
 function dateLabel(iso){ return (iso||todayISO()).slice(5).replace('-','.'); }
 function setDate(off){ document.getElementById('mDate').value=isoDate(off); }
-function setMatDate(off){ document.getElementById('matDate').value=isoDate(off); }
+function setMatDate(off){ document.getElementById('matDate').value=isoDate(off);refreshMatDateLabel(); }
 document.getElementById('today').textContent=new Date().toLocaleDateString('ko-KR',{year:'2-digit',month:'2-digit',day:'2-digit'})+' 기준';
 document.getElementById('mDate').value=todayISO();
 document.getElementById('bDate').value=todayISO();
