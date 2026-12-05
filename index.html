@@ -404,6 +404,7 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
 
   </details><h2 class="sec" id="productionHeading">생산 완료 기록</h2>
   <div class="card" style="padding:16px 15px 20px">
+    <p class="hint">긴 스틱을 썼다면 실제 투입한 스틱 kg을 아래에 입력하세요. 닭가슴살 등 다른 재료도 실제로 쓴 품목만 입력하고, 절단·포장까지 끝난 수량만 완제품으로 저장하세요.</p>
     <label class="f">생산 제품</label>
     <select id="b_prod"></select>
     <table class="tbl">
@@ -987,6 +988,11 @@ async function commitMove(prodId, delta, entry){
 async function removeLog(log){
   if(log.kind==='assistantCancelled'){alert('취소 이력은 중복 반영 방지를 위해 유지됩니다.');return;}
   if(!confirm('이 기록을 삭제하고 재고를 되돌릴까요?')) return;
+  if(log.kind==='material'&&log.mkind==='make'){
+    try{await revertStickConversion(log);}
+    catch(e){alert(e.message||'가공 기록을 되돌리지 못했어요.');}
+    return;
+  }
   if(log.kind==='material'){
     const matExists = state.materials.some(x=>x.id===log.matId);
     if(FS){
@@ -1201,9 +1207,96 @@ async function saveMatModal(){
   }
 }
 
+/* ---------- 긴 스틱 자체 가공: 우피 차감 + 중간재고 증가 + 이력 ---------- */
+function stickConversionDeltas(source,target,used,out,reverse=false){
+  if(!source||!target||source.id!=='woopi'||!['kg','킬로그램'].includes(source.unit)||!isStickRaw(target)||source.id===target.id)
+    throw new Error('우피와 스틱 원재료가 각각 kg 품목으로 등록되어 있어야 해요.');
+  if(!Number.isFinite(used)||!Number.isFinite(out)||used<=0||out<=0)
+    throw new Error('실제 투입량과 가공 후 무게를 모두 입력해 주세요.');
+  if(!reverse&&Number(source.stock||0)+1e-8<used)throw new Error('우피 재고가 투입량보다 적어요. 먼저 재고를 확인해 주세요.');
+  if(reverse&&Number(target.stock||0)+1e-8<out)throw new Error('남은 스틱 재고가 부족해요. 먼저 관련 포장 기록을 확인해 주세요.');
+  return reverse?{source:used,target:-out}:{source:-used,target:out};
+}
+const stickField=id=>document.getElementById(id);
+function renderStickConversion(){
+  const note=stickField('stickConversionStock');
+  const targets=state.materials.filter(isStickRaw);
+  const woopi=state.materials.find(m=>m.id==='woopi'&&['kg','킬로그램'].includes(m.unit));
+  if(!note)return;
+  note.textContent=woopi&&targets.length===1?'현재 재고: 우피 '+(woopi.stock||0)+'kg · 긴 스틱 '+(targets[0].stock||0)+'kg':'우피와 스틱이 각각 하나의 kg 원재료로 등록되어야 기록할 수 있어요.';
+}
+async function commitStickConversion(entry,reverse=false){
+  const from=entry.sourceMatId,to=entry.matId;
+  if(!from||!to||from===to)throw new Error('가공 기록의 원재료 정보가 올바르지 않아요.');
+  if(FS){
+    const src=FS.doc(FS.db,'materials',from), dst=FS.doc(FS.db,'materials',to);
+    const record=reverse?FS.doc(FS.db,'logs',entry.id):FS.doc(FS.collection(FS.db,'logs'));
+    await FS.runTransaction(FS.db,async tx=>{
+      const a=await tx.get(src), b=await tx.get(dst);
+      const log=reverse?await tx.get(record):null;
+      if(reverse&&(!log.exists()||log.data().mkind!=='make'))throw new Error('이미 삭제됐거나 가공 기록이 아니에요.');
+      const e=reverse?log.data():entry;
+      if(e.sourceMatId!==from||e.matId!==to)throw new Error('가공 기록이 달라졌어요. 새로고침해 주세요.');
+      const change=stickConversionDeltas(a.exists()?{...a.data(),id:from}:null,b.exists()?{...b.data(),id:to}:null,e.inputKg,e.qty,reverse);
+      tx.update(src,{stock:FS.increment(change.source)});
+      tx.update(dst,{stock:FS.increment(change.target)});
+      if(reverse)tx.delete(record);else tx.set(record,entry);
+    });
+    return;
+  }
+  if(useFB)throw new Error('공용 재고에 연결되지 않았어요. 네트워크를 확인하고 다시 시도해 주세요.');
+  const source=state.materials.find(m=>m.id===from),target=state.materials.find(m=>m.id===to);
+  if(reverse&&!state.logs.some(l=>l.id===entry.id&&l.mkind==='make'))throw new Error('이미 삭제된 기록이에요.');
+  const change=stickConversionDeltas(source,target,entry.inputKg,entry.qty,reverse);
+  source.stock=(source.stock||0)+change.source;
+  target.stock=(target.stock||0)+change.target;
+  if(reverse)state.logs=state.logs.filter(l=>l.id!==entry.id);
+  else state.logs.unshift({id:'l'+Date.now(),...entry});
+  saveLocal();render();
+}
+async function revertStickConversion(log){await commitStickConversion(log,true);}
+async function saveStickConversion(){
+  const btn=stickField('stickConversionSave'),err=stickField('stickConversionError');
+  if(btn.disabled)return;
+  err.textContent='';
+  const candidates=state.materials.filter(isStickRaw);
+  const source=state.materials.find(m=>m.id==='woopi');
+  const target=candidates.length===1?candidates[0]:null;
+  const used=Number(stickField('stickInputKg').value),out=Number(stickField('stickOutputKg').value);
+  try{stickConversionDeltas(source,target,used,out);}
+  catch(e){err.textContent=e.message;return;}
+  const day=stickField('stickConversionDate').value||todayISO();
+  if(day>todayISO()){err.textContent='미래 날짜에는 실제 가공 완료를 기록할 수 없어요.';return;}
+  const entry={kind:'material',mkind:'make',matId:target.id,matName:target.name,
+    sourceMatId:source.id,sourceMatName:source.name,inputKg:used,qty:out,user:state.user,
+    ts:Date.now(),date:dateLabel(day),dateISO:day,memo:stickField('stickConversionMemo').value.trim()};
+  btn.disabled=true;btn.textContent='저장 중…';
+  try{
+    await commitStickConversion(entry);
+    ['stickInputKg','stickOutputKg','stickConversionMemo'].forEach(id=>stickField(id).value='');
+    go('log');
+  }catch(e){err.textContent=e.message||'저장에 실패했어요.';}
+  finally{btn.disabled=false;btn.textContent='긴 스틱 가공 저장';}
+}
+
 /* ---------- 생산 배치 저장 (원재료 차감 + 제품 증가 + 이력 기록, 원자적) ---------- */
 async function commitBatch(prodId, outQty, used, entry){
   if(FS){
+    const stickIds=Object.keys(used).filter(id=>used[id]>0&&isStickRaw(state.materials.find(m=>m.id===id)));
+    if(stickIds.length){
+      const record=FS.doc(FS.collection(FS.db,'logs'));
+      await FS.runTransaction(FS.db,async tx=>{
+        const snaps=await Promise.all(stickIds.map(id=>tx.get(FS.doc(FS.db,'materials',id))));
+        snaps.forEach((snap,i)=>{
+          if(!snap.exists()||!isStickRaw(snap.data())||Number(snap.data().stock||0)+1e-8<used[stickIds[i]])
+            throw new Error('스틱 재고가 실제 투입량보다 적어요. 재고를 확인해 주세요.');
+        });
+        tx.update(FS.doc(FS.db,'products',prodId),{stock:FS.increment(outQty)});
+        for(const [id,qty] of Object.entries(used))if(qty)tx.update(FS.doc(FS.db,'materials',id),{stock:FS.increment(-qty)});
+        tx.set(record,entry);
+      });
+      return;
+    }
     const batch = FS.writeBatch(FS.db);
     batch.update(FS.doc(FS.db,'products',prodId), {stock: FS.increment(outQty)});
     Object.keys(used).forEach(id=>{
@@ -1244,6 +1337,10 @@ async function saveBatch(){
   if(out<=0){ alert('산출 수량을 확인하세요'); return; }
   const used=batchUsedMap();
   if(Object.keys(used).length===0){ alert('투입한 원재료 수량을 입력하세요'); return; }
+  if(Object.values(used).some(n=>!Number.isFinite(n)||n<=0)){alert('원재료 투입량은 양수로 입력해 주세요.');return;}
+  if(Object.keys(used).some(id=>isStickRaw(state.materials.find(m=>m.id===id))&&used[id]>matStock(id)+1e-8)){
+    alert('스틱 재고가 실제 투입량보다 적어요. 재고를 확인해 주세요.');return;
+  }
   const woopiUsed = used['woopi']||0;
   const curWoopi=matStock('woopi');
   if(woopiUsed>0 && woopiUsed>curWoopi && !confirm(`우피 재고(${curWoopi}kg)보다 많이 투입합니다. 매입 입력을 놓치진 않았나요? 계속할까요?`)) return;
@@ -1264,7 +1361,7 @@ async function saveBatch(){
   const entry={ pid:prodId, pname:p.name, type:'in', qty:out, chan:'생산입고', user:state.user,
     memo, ts:Date.now(), date:dLabel, dateISO:productionDay,
     matUsed: used,
-    unitCost:Math.round(unitCost), yieldPct, pcsPerKg,
+    unitCost:Math.round(unitCost), stickCostEstimate:Object.keys(used).some(id=>isStickRaw(state.materials.find(m=>m.id===id))), yieldPct, pcsPerKg,
     outputKg:outkg,workHours:work,dryHours:dry,costBreakdown:{materials:mat,labor:lab,electricity:ele} };
   try{
     await commitBatch(prodId, out, used, entry);
@@ -1274,7 +1371,7 @@ async function saveBatch(){
     go('log');
   }catch(e){
     console.error('배치 저장 실패',e);
-    alert('저장에 실패했습니다.\n네트워크 상태나 Firebase 권한을 확인해 주세요.');
+    alert(e.message?.startsWith('스틱 재고가')?e.message:'저장에 실패했습니다.\n네트워크 상태나 Firebase 권한을 확인해 주세요.');
   }finally{
     btn.disabled=false; btn.textContent='배치 저장 (재고 반영)';
   }
@@ -1707,6 +1804,7 @@ function render(){
 
   // materials (원재료 재고) — 제품처럼 자유롭게 추가/관리 가능
   const mats = sortedMaterials();
+  renderStickConversion();
   const mBox=document.getElementById('matGrid');
   if(mBox){
     mBox.innerHTML = mats.map(m=>{
@@ -1777,8 +1875,8 @@ function render(){
     if(l.kind==='material'){
       const plus=l.qty>=0;
       return `<div class="card log">
-        <span class="tag ${plus?'in':'out'}">${l.mkind==='buy'?'매입':'조정'}</span>
-        <div class="li"><b>${esc(l.matName)}</b><small>${esc(l.date)} · ${esc(l.user)}${l.unitPrice?' · 단가 '+l.unitPrice.toLocaleString()+'원':''}${l.memo?' · '+esc(l.memo):''}</small></div>
+        <span class="tag ${plus?'in':'out'}">${l.mkind==='buy'?'매입':l.mkind==='make'?'가공':'조정'}</span>
+        <div class="li"><b>${esc(l.matName)}</b><small>${esc(l.date)} · ${esc(l.user)}${l.mkind==='make'?' · '+esc(l.sourceMatName)+' '+esc(l.inputKg)+'kg 투입':''}${l.unitPrice?' · 단가 '+l.unitPrice.toLocaleString()+'원':''}${l.memo?' · '+esc(l.memo):''}</small></div>
         <span class="amt ${plus?'in':'out'}">${plus?'+':''}${l.qty}</span>
         <button class="del" onclick='removeLog(${JSON.stringify(l).replace(/'/g,"&#39;")})'>✕</button>
       </div>`;
@@ -1788,7 +1886,7 @@ function render(){
     const amtTxt = l.type==='in' ? '+'+l.qty : (l.type==='out' ? '−'+l.qty : (l.qty>=0?'+':'')+l.qty);
     return `<div class="card log">
       <span class="tag ${tagCls}">${tagLbl}</span>
-      <div class="li"><b>${esc(l.pname)}</b><small>${esc(l.date)} · ${esc(l.chan)} · ${esc(l.user)}${l.memo?' · '+esc(l.memo):''}${l.unitCost?' · 개당 '+l.unitCost.toLocaleString()+'원':''}${l.yieldPct!=null?' · 수율 '+l.yieldPct+'%':''}${l.pcsPerKg!=null?' · 우피1kg당 '+l.pcsPerKg+'개':''}</small></div>
+      <div class="li"><b>${esc(l.pname)}</b><small>${esc(l.date)} · ${esc(l.chan)} · ${esc(l.user)}${l.memo?' · '+esc(l.memo):''}${l.unitCost?' · 개당 '+l.unitCost.toLocaleString()+'원'+(l.stickCostEstimate?' (추정)':''):''}${l.yieldPct!=null?' · 수율 '+l.yieldPct+'%':''}${l.pcsPerKg!=null?' · 우피1kg당 '+l.pcsPerKg+'개':''}</small></div>
       <span class="amt ${tagCls}">${amtTxt}</span>
       <button class="del" onclick='removeLog(${JSON.stringify(l).replace(/'/g,"&#39;")})'>✕</button>
     </div>`;
@@ -1816,7 +1914,9 @@ function calcCost(){
   const pcsPerKg = (inkg>0 && num('b_out')>0) ? (num('b_out')/inkg) : null;
   const mp = price-per, mr = price>0?mp/price*100:0;
   const w=n=>Math.round(n).toLocaleString();
+  const usesStick=Object.keys(batchUsedMap()).some(id=>isStickRaw(state.materials.find(m=>m.id===id)));
   document.getElementById('costRes').innerHTML=`
+    ${usesStick?'<p class="hint">스틱 원가는 설정 단가 기준 추정치예요. 자체 가공비는 자동 포함되지 않아요.</p>':''}
     <div class="r"><span>재료비</span><b>${w(mat)}원</b></div>
     <div class="r"><span>인건비</span><b>${w(lab)}원</b></div>
     <div class="r"><span>전기(건조)</span><b>${w(ele)}원</b></div>
@@ -1837,7 +1937,7 @@ async function exportCSV(){
   let logs=state.logs;
   if(FS){const snapshot=await FS.getDocs(FS.collection(FS.db,'logs'));logs=snapshot.docs.map(d=>({id:d.id,...d.data()}));}
   const rows=[['날짜','제품 또는 원재료','유형','수량','판매처','담당','메모','개당제조원가','수율(%)','입고단가','매입금액']];
-  logs.filter(l=>l.kind!=='dailyCheck').sort((a,b)=>b.ts-a.ts).forEach(l=>rows.push([l.dateISO||l.date,l.pname||l.matName,l.kind==='assistantCancelled'?'비서기록취소':l.kind==='material'?(l.mkind==='buy'?'원재료매입':'원재료조정'):(l.type==='in'?'입고':(l.type==='out'?'출고':'조정')),l.qty,l.chan||'',l.user,l.memo||'',l.unitCost??'',l.yieldPct??'',l.unitPrice??'',l.totalCost??'']));
+  logs.filter(l=>l.kind!=='dailyCheck').sort((a,b)=>b.ts-a.ts).forEach(l=>rows.push([l.dateISO||l.date,l.pname||l.matName,l.kind==='assistantCancelled'?'비서기록취소':l.kind==='material'?(l.mkind==='buy'?'원재료매입':l.mkind==='make'?'긴 스틱 자체 가공':'원재료조정'):(l.type==='in'?'입고':(l.type==='out'?'출고':'조정')),l.qty,l.chan||'',l.user,l.mkind==='make'?l.sourceMatName+' '+l.inputKg+'kg 투입'+(l.memo?' · '+l.memo:''):l.memo||'',l.unitCost??'',l.yieldPct??'',l.unitPrice??'',l.totalCost??'']));
   const csv='\uFEFF'+rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='펫포커스_입출고_'+todayISO()+'.csv'; a.click();
@@ -2038,7 +2138,12 @@ const rawAdd=rawGrid.nextElementSibling,rawActions=rawAdd.nextElementSibling;
 materialTab.append(pageHead('MATERIALS','원재료 입고','들어온 원물부터, 빠짐없이.','in'),rawActions,rawGrid,rawAdd,rawTitle);
 rawTitle.textContent='원재료 관리';materialTab.insertBefore(rawTitle,rawAdd);
 const intakeInfo=document.createElement('p');intakeInfo.className='hint';intakeInfo.textContent='매입 수량과 날짜를 기록하면 원재료 재고에 반영됩니다. 원재료별 관리 버튼에서 정보를 수정할 수 있습니다.';materialTab.append(intakeInfo);
-costTab.prepend(pageHead('PRODUCTION','생산 기록','원물 투입량과 완성 수량을 연결하세요.','prod'));
+costTab.prepend(pageHead('PRODUCTION','생산 기록','긴 스틱 가공과 완제품 포장을 나눠 기록하세요.','prod'));
+const stickCard=document.createElement('details');
+stickCard.className='card formcard';stickCard.style.padding='16px';stickCard.style.marginBottom='16px';
+stickCard.innerHTML='<summary><strong>긴 스틱 자체 가공</strong></summary><p class="hint">우피로 긴 스틱을 만들었을 때만 사용하세요. 매입한 스틱은 원재료 입고에 기록하세요. 이 단계에서는 완제품 수량이나 원가를 바꾸지 않아요.</p><p id="stickConversionStock" class="hint"></p><div class="inputgrid"><div><label for="stickInputKg">우피 투입 (kg)</label><input id="stickInputKg" type="number" inputmode="decimal" step="any" min="0"></div><div><label for="stickOutputKg">긴 스틱 산출 (kg)</label><input id="stickOutputKg" type="number" inputmode="decimal" step="any" min="0"></div></div><label class="f" for="stickConversionDate">가공 완료일</label><input id="stickConversionDate" type="date"><label class="f" for="stickConversionMemo">메모 (선택)</label><input id="stickConversionMemo" type="text" maxlength="150"><p id="stickConversionError" class="merr" role="alert"></p><button id="stickConversionSave" type="button" class="save" onclick="saveStickConversion()">긴 스틱 가공 저장</button>';
+prodHeading.before(stickCard);
+stickField('stickConversionDate').value=todayISO();stickField('stickConversionDate').max=todayISO();
 prodHeading.textContent='이번에 완성한 제품';prodCard.classList.add('formcard');
 // Move frequent completion fields ahead of optional cost inputs; keep every existing input ID.
 const completionFields=document.createElement('div');completionFields.className='inputgrid';
