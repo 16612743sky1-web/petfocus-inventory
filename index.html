@@ -222,6 +222,7 @@ nav button.sel{color:var(--brand)}
 .mat-optional>summary span{margin-left:8px;color:var(--sub);font-weight:500}
 .mat-adjust-label{font-size:13px;font-weight:700;margin:14px 0 7px}
 .mat-adjust-label[hidden]{display:none}
+.mat-vat{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);margin:12px 0;min-height:35px}.modal .mat-vat input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--brand)}
 </style>
 <style>
 .dash{margin:16px 0}.dash h2{font-size:20px;letter-spacing:-.04em;margin:0 0 5px}.dash p{margin:5px 0 12px;color:var(--sub);font-size:13px}
@@ -501,6 +502,7 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
       <label class="f" for="matPrice">단가 (원, 선택)</label>
       <p class="hint">입력한 단가는 원재료 평균단가에 반영돼요.</p>
       <input id="matPrice" type="number" inputmode="decimal" placeholder="예) 15000" oninput="refreshMatPriceLabel()">
+      <label class="mat-vat"><input id="matVat" type="checkbox" onchange="updateMatPreview()"> 단가에 부가세 미포함 (부가세 10% 별도 계산)</label>
       <label class="f" for="matDate">입고일</label>
       <div class="datebar">
         <button type="button" class="dq" onclick="setMatDate(0)">오늘</button>
@@ -571,6 +573,7 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
     <input id="matMgmtVendor" type="text" placeholder="공급처 이름">
     <label class="f" for="matMgmtBuyPrice" id="matMgmtBuyPriceLabel">기본 입고단가 (원, 선택)</label>
     <input id="matMgmtBuyPrice" type="number" min="1" step="1" inputmode="numeric" placeholder="비워두면 입고할 때 직접 입력">
+    <label class="mat-vat"><input id="matMgmtVat" type="checkbox"> 기본 단가에 부가세 미포함 (부가세 10% 별도 계산)</label>
     <label class="f">기준치 <span style="font-weight:500;color:var(--sub2)">(미만이면 '부족' 표시, 0이면 표시 안 함)</span></label>
     <input id="matMgmtMin" type="number" inputmode="decimal" min="0" step="0.1" value="0">
     <div id="matMgmtCur" class="munit"></div>
@@ -981,6 +984,7 @@ function editMaterial(id){
   document.getElementById('matMgmtUnit').value=m.unit;
   document.getElementById('matMgmtVendor').value=m.vendor||'';
   document.getElementById('matMgmtBuyPrice').value=m.defaultBuyPrice??'';
+  document.getElementById('matMgmtVat').checked=m.buyVatRate===10;
   document.getElementById('matMgmtBuyPriceLabel').textContent='기본 입고단가 ('+m.unit+'당 원, 선택)';
   document.getElementById('matMgmtMin').value=(m.min!=null)?m.min:0;
   document.getElementById('matMgmtCur').textContent='현재 재고: '+(m.stock||0)+m.unit+(m.avgCost?' · 평균단가 '+Math.round(m.avgCost).toLocaleString()+'원':'');
@@ -1007,7 +1011,8 @@ async function saveMatMgmtModal(){
   const btn=document.getElementById('matMgmtSaveBtn'); btn.disabled=true; btn.textContent='저장 중…';
   err.textContent='';
   try{
-    await updateMaterial(matMgmtId, {name, unit, vendor, min, defaultBuyPrice});
+    const buyVatRate=document.getElementById('matMgmtVat').checked?10:null;
+    await updateMaterial(matMgmtId, {name, unit, vendor, min, defaultBuyPrice, buyVatRate});
     closeMatMgmtModal();
   }catch(e){
     console.error('원재료 저장 실패',e);
@@ -1189,6 +1194,7 @@ function openMatModal(mode){
   document.getElementById('matQty').value='';
   document.getElementById('matPrice').value='';
   document.getElementById('matSupplier').value='';
+  document.getElementById('matVat').checked=false;
   document.getElementById('matDate').value=todayISO();   // 입고일 기본값 = 오늘
   const matMore=document.getElementById('matBuyWrap');
   matMore.open=false;
@@ -1231,6 +1237,7 @@ function onMatSelectChange(){
     const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
     document.getElementById('matSupplier').value=(m?.vendor||'').trim();
     document.getElementById('matPrice').value=m?.defaultBuyPrice??'';
+    document.getElementById('matVat').checked=m?.buyVatRate===10;
     refreshMatSupplierLabel();
     refreshMatPriceLabel();
   }
@@ -1238,13 +1245,17 @@ function onMatSelectChange(){
 function onMatSupplierInput(){
   const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
   const price=document.getElementById('matPrice'), supplier=document.getElementById('matSupplier').value.trim();
-  if(m?.defaultBuyPrice!=null && supplier!==(m.vendor||'').trim() && Number(price.value)===m.defaultBuyPrice)price.value='';
+  if(m && supplier!==(m.vendor||'').trim()){
+    if(m.defaultBuyPrice!=null && Number(price.value)===m.defaultBuyPrice)price.value='';
+    document.getElementById('matVat').checked=false;
+  }
   refreshMatSupplierLabel();
   refreshMatPriceLabel();
 }
 function refreshMatPriceLabel(){
   const value=Number(document.getElementById('matPrice').value);
   document.getElementById('matPriceShort').textContent=value>0&&Number.isFinite(value)?'· '+value.toLocaleString('ko-KR')+'원':'';
+  if(matModalMode==='buy')updateMatPreview();
 }
 function refreshMatSupplierLabel(){
   const supplier=document.getElementById('matSupplier').value.trim();
@@ -1259,9 +1270,20 @@ function refreshMatDateLabel(){
   const value=input.value||todayISO();
   document.getElementById('matDateShort').textContent=(value===todayISO()?'오늘 · ':value===isoDate(-1)?'어제 · ':'')+value.slice(5).replace('-','.');
 }
+function receiptPayment(total){
+  if(!Number.isFinite(total)||total<=0)return null;
+  const supply=Math.round(total), vat=Math.round(supply/10);
+  return {supply,vat,total:supply+vat};
+}
 function updateMatPreview(){
   const el=document.getElementById('matPreview');
-  if(matModalMode!=='adj'){ el.textContent=''; return; }
+  if(matModalMode!=='adj'){
+    const qty=Number(document.getElementById('matQty').value);
+    const price=Number(document.getElementById('matPrice').value);
+    const pay=qty>0&&price>0&&document.getElementById('matVat').checked?receiptPayment(qty*price):null;
+    el.textContent=pay?'부가세 포함 합계 '+pay.total.toLocaleString('ko-KR')+'원 · 공급가 '+pay.supply.toLocaleString('ko-KR')+'원 + 부가세 '+pay.vat.toLocaleString('ko-KR')+'원':'';
+    return;
+  }
   const id=document.getElementById('matSelect').value;
   const m=state.materials.find(x=>x.id===id); if(!m){ el.textContent=''; return; }
   const cur=m.stock||0, v=parseFloat(document.getElementById('matQty').value);
@@ -1303,6 +1325,7 @@ async function saveMatModal(){
   if(matModalMode==='buy'){
     const supplier=document.getElementById('matSupplier').value.trim();
     if(supplier)entry.supplier=supplier;
+    if(document.getElementById('matVat').checked)entry.vatRate=10;
   }
   try{
     if(matModalMode==='buy') await commitMatBuy(id, delta, unitPrice, entry);
@@ -2062,9 +2085,10 @@ function render(){
     if(l.kind==='material'){
       const plus=l.qty>=0;
       const r=isReceipt(l)?receiptInfo(l):null;
+      const pay=r&&l.vatRate===10?receiptPayment(r.total):null;
       return `<div class="card log">
         <span class="tag ${plus?'in':'out'}">${l.mkind==='buy'?'매입':l.mkind==='make'?'가공':'조정'}</span>
-        <div class="li"><b>${esc(l.matName)}</b><small>${esc(l.date)} · ${esc(l.user)}${l.mkind==='make'?' · '+esc(l.sourceMatName)+' '+esc(l.inputKg)+'kg 투입':''}${r?.supplier?' · '+esc(r.supplier):''}${r?.price!=null?' · 단가 '+r.price.toLocaleString()+'원':''}${r?.total!=null?' · 매입 '+r.total.toLocaleString()+'원':''}${l.memo&&!r?.legacySupplier?' · '+esc(l.memo):''}</small></div>
+        <div class="li"><b>${esc(l.matName)}</b><small>${esc(l.date)} · ${esc(l.user)}${l.mkind==='make'?' · '+esc(l.sourceMatName)+' '+esc(l.inputKg)+'kg 투입':''}${r?.supplier?' · '+esc(r.supplier):''}${r?.price!=null?' · 단가 '+r.price.toLocaleString()+'원':''}${pay?' · 공급가 '+pay.supply.toLocaleString()+'원 · 부가세 '+pay.vat.toLocaleString()+'원 · 부가세 포함 합계 '+pay.total.toLocaleString()+'원':r?.total!=null?' · 매입 '+r.total.toLocaleString()+'원':''}${l.memo&&!r?.legacySupplier?' · '+esc(l.memo):''}</small></div>
         <span class="amt ${plus?'in':'out'}">${plus?'+':''}${l.qty}</span>
         <div style="display:grid;gap:5px">
           ${r?`<button type="button" class="del" style="width:auto;padding:6px 8px" data-id="${esc(l.id)}" onclick="openReceiptEdit(this.dataset.id)">수정</button>`:''}
@@ -2127,8 +2151,8 @@ async function exportCSV(){
   // 화면의 최근 300건 제한과 무관하게 전체 이력을 가져온다. 원재료 이력도 포함.
   let logs=state.logs;
   if(FS){const snapshot=await FS.getDocs(FS.collection(FS.db,'logs'));logs=snapshot.docs.map(d=>({id:d.id,...d.data()}));}
-  const rows=[['날짜','제품 또는 원재료','유형','수량','판매처','담당','메모','개당제조원가','수율(%)','입고단가','매입금액']];
-  logs.filter(l=>l.kind!=='dailyCheck').sort((a,b)=>b.ts-a.ts).forEach(l=>{const r=isReceipt(l)?receiptInfo(l):null; const memo=r?[r.supplier?'공급처: '+r.supplier:'',r.legacySupplier?'':l.memo].filter(Boolean).join(' · '):l.memo||'';rows.push([l.dateISO||l.date,l.pname||l.matName,l.kind==='assistantCancelled'?'비서기록취소':l.kind==='material'?(l.mkind==='buy'?'원재료매입':l.mkind==='make'?'긴 스틱 자체 가공':'원재료조정'):(l.type==='in'?'입고':(l.type==='out'?'출고':'조정')),l.qty,l.chan||'',l.user,l.mkind==='make'?l.sourceMatName+' '+l.inputKg+'kg 투입'+(l.memo?' · '+l.memo:''):memo,l.unitCost??'',l.yieldPct??'',r?(r.price??''):(l.unitPrice??''),r?(r.total??''):(l.totalCost??'')]);});
+  const rows=[['날짜','제품 또는 원재료','유형','수량','판매처','담당','메모','개당제조원가','수율(%)','입고단가','매입금액','확인된 부가세','부가세 포함 합계']];
+  logs.filter(l=>l.kind!=='dailyCheck').sort((a,b)=>b.ts-a.ts).forEach(l=>{const r=isReceipt(l)?receiptInfo(l):null; const pay=r&&l.vatRate===10?receiptPayment(r.total):null; const memo=r?[r.supplier?'공급처: '+r.supplier:'',r.legacySupplier?'':l.memo].filter(Boolean).join(' · '):l.memo||'';rows.push([l.dateISO||l.date,l.pname||l.matName,l.kind==='assistantCancelled'?'비서기록취소':l.kind==='material'?(l.mkind==='buy'?'원재료매입':l.mkind==='make'?'긴 스틱 자체 가공':'원재료조정'):(l.type==='in'?'입고':(l.type==='out'?'출고':'조정')),l.qty,l.chan||'',l.user,l.mkind==='make'?l.sourceMatName+' '+l.inputKg+'kg 투입'+(l.memo?' · '+l.memo:''):memo,l.unitCost??'',l.yieldPct??'',r?(r.price??''):(l.unitPrice??''),r?(r.total??''):(l.totalCost??''),pay?.vat??'',pay?.total??'']);});
   const csv='\uFEFF'+rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='펫포커스_입출고_'+todayISO()+'.csv'; a.click();
