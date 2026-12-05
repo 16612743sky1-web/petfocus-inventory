@@ -495,12 +495,12 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
     <input id="matQty" type="number" inputmode="decimal" step="0.1" placeholder="0" oninput="updateMatPreview()">
     <div id="matPreview" class="mpreview"></div>
     <details id="matBuyWrap" class="mat-optional">
-      <summary>상세 입력 <span id="matDateShort"></span></summary>
+      <summary>상세 입력 <span id="matDateShort"></span><span id="matSupplierShort"></span><span id="matPriceShort"></span></summary>
       <label class="f" for="matSupplier">공급처 (선택)</label>
-      <input id="matSupplier" type="text" maxlength="100" placeholder="공급처 이름">
+      <input id="matSupplier" type="text" maxlength="100" placeholder="공급처 이름" oninput="onMatSupplierInput()">
       <label class="f" for="matPrice">단가 (원, 선택)</label>
       <p class="hint">입력한 단가는 원재료 평균단가에 반영돼요.</p>
-      <input id="matPrice" type="number" inputmode="decimal" placeholder="예) 15000">
+      <input id="matPrice" type="number" inputmode="decimal" placeholder="예) 15000" oninput="refreshMatPriceLabel()">
       <label class="f" for="matDate">입고일</label>
       <div class="datebar">
         <button type="button" class="dq" onclick="setMatDate(0)">오늘</button>
@@ -567,8 +567,10 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
     <input id="matMgmtName" type="text">
     <label class="f">단위</label>
     <input id="matMgmtUnit" type="text">
-    <label class="f">거래처 (선택)</label>
-    <input id="matMgmtVendor" type="text" placeholder="예) KB, 영남F&C">
+    <label class="f" for="matMgmtVendor">기본 공급처 (선택)</label>
+    <input id="matMgmtVendor" type="text" placeholder="공급처 이름">
+    <label class="f" for="matMgmtBuyPrice" id="matMgmtBuyPriceLabel">기본 입고단가 (원, 선택)</label>
+    <input id="matMgmtBuyPrice" type="number" min="1" step="1" inputmode="numeric" placeholder="비워두면 입고할 때 직접 입력">
     <label class="f">기준치 <span style="font-weight:500;color:var(--sub2)">(미만이면 '부족' 표시, 0이면 표시 안 함)</span></label>
     <input id="matMgmtMin" type="number" inputmode="decimal" min="0" step="0.1" value="0">
     <div id="matMgmtCur" class="munit"></div>
@@ -978,6 +980,8 @@ function editMaterial(id){
   document.getElementById('matMgmtName').value=m.name;
   document.getElementById('matMgmtUnit').value=m.unit;
   document.getElementById('matMgmtVendor').value=m.vendor||'';
+  document.getElementById('matMgmtBuyPrice').value=m.defaultBuyPrice??'';
+  document.getElementById('matMgmtBuyPriceLabel').textContent='기본 입고단가 ('+m.unit+'당 원, 선택)';
   document.getElementById('matMgmtMin').value=(m.min!=null)?m.min:0;
   document.getElementById('matMgmtCur').textContent='현재 재고: '+(m.stock||0)+m.unit+(m.avgCost?' · 평균단가 '+Math.round(m.avgCost).toLocaleString()+'원':'');
   document.getElementById('matMgmtErr').textContent='';
@@ -989,16 +993,21 @@ async function saveMatMgmtModal(){
   const name=document.getElementById('matMgmtName').value.trim();
   const unit=document.getElementById('matMgmtUnit').value.trim();
   const vendor=document.getElementById('matMgmtVendor').value.trim();
+  const buyPriceText=document.getElementById('matMgmtBuyPrice').value.trim();
+  const defaultBuyPrice=buyPriceText===''?null:Number(buyPriceText);
   const min=parseFloat(document.getElementById('matMgmtMin').value);
   const err=document.getElementById('matMgmtErr');
   if(!name){ err.textContent='원재료명을 입력하세요'; return; }
   if(!unit){ err.textContent='단위를 입력하세요'; return; }
   if(state.materials.some(m=>m.id!==matMgmtId && m.name===name)){ err.textContent='이미 같은 이름의 원재료가 있습니다'; return; }
   if(isNaN(min)||min<0){ err.textContent='0 이상의 숫자를 입력하세요'; return; }
+  if(defaultBuyPrice!=null&&(!Number.isSafeInteger(defaultBuyPrice)||defaultBuyPrice<1||defaultBuyPrice>1000000000)){
+    err.textContent='기본 입고단가는 원 단위의 양수로 적어 주세요';return;
+  }
   const btn=document.getElementById('matMgmtSaveBtn'); btn.disabled=true; btn.textContent='저장 중…';
   err.textContent='';
   try{
-    await updateMaterial(matMgmtId, {name, unit, vendor, min});
+    await updateMaterial(matMgmtId, {name, unit, vendor, min, defaultBuyPrice});
     closeMatMgmtModal();
   }catch(e){
     console.error('원재료 저장 실패',e);
@@ -1185,6 +1194,8 @@ function openMatModal(mode){
   matMore.open=false;
   matMore.style.display=mode==='buy' ? 'block' : 'none';
   refreshMatDateLabel();
+  refreshMatSupplierLabel();
+  refreshMatPriceLabel();
   document.getElementById('matReason').value='';
   document.getElementById('matReasonChips').style.display = mode==='buy' ? 'none' : 'flex';
   document.getElementById('matReasonOther').style.display='none';
@@ -1215,7 +1226,29 @@ function setMatAdjMode(m){
 }
 function onMatSelectChange(){
   if(matModalMode==='adj') setMatAdjMode(matAdjMode);
-  else updateMatBuyQtyLabel();
+  else{
+    updateMatBuyQtyLabel();
+    const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
+    document.getElementById('matSupplier').value=(m?.vendor||'').trim();
+    document.getElementById('matPrice').value=m?.defaultBuyPrice??'';
+    refreshMatSupplierLabel();
+    refreshMatPriceLabel();
+  }
+}
+function onMatSupplierInput(){
+  const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
+  const price=document.getElementById('matPrice'), supplier=document.getElementById('matSupplier').value.trim();
+  if(m?.defaultBuyPrice!=null && supplier!==(m.vendor||'').trim() && Number(price.value)===m.defaultBuyPrice)price.value='';
+  refreshMatSupplierLabel();
+  refreshMatPriceLabel();
+}
+function refreshMatPriceLabel(){
+  const value=Number(document.getElementById('matPrice').value);
+  document.getElementById('matPriceShort').textContent=value>0&&Number.isFinite(value)?'· '+value.toLocaleString('ko-KR')+'원':'';
+}
+function refreshMatSupplierLabel(){
+  const supplier=document.getElementById('matSupplier').value.trim();
+  document.getElementById('matSupplierShort').textContent=supplier?'· '+supplier:'';
 }
 function updateMatBuyQtyLabel(){
   const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
@@ -1830,7 +1863,7 @@ function fillQuickEntry(){
   if(/입고|매입/.test(text)&&/kg|킬로|키로/.test(unit)){
     const ms=resolveQuickRaw(flat,state.materials);
     if(ms.length!==1||!['kg','킬로그램'].includes(ms[0].unit)){err.textContent='kg 단위로 등록된 원재료 이름 하나를 정확히 적어 주세요.';return;}
-    openMatModal('buy');document.getElementById('matSelect').value=ms[0].id;document.getElementById('matQty').value=q;document.getElementById('matDate').value=day;updateMatBuyQtyLabel();refreshMatDateLabel();return;
+    openMatModal('buy');document.getElementById('matSelect').value=ms[0].id;document.getElementById('matQty').value=q;document.getElementById('matDate').value=day;onMatSelectChange();refreshMatDateLabel();return;
   }
   const ps=state.products.filter(p=>flat.includes(p.name.replace(/\s/g,''))).sort((a,b)=>b.name.length-a.name.length);
   if(!ps.length||(ps.length>1&&!ps.slice(1).every(p=>ps[0].name.includes(p.name)))){err.textContent='등록된 제품 이름 하나를 정확히 적어 주세요.';return;}
