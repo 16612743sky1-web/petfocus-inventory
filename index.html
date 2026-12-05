@@ -464,6 +464,8 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
     <input id="matQty" type="number" inputmode="decimal" step="0.1" placeholder="0" oninput="updateMatPreview()">
     <div id="matPreview" class="mpreview"></div>
     <div id="matBuyWrap">
+      <label class="f" for="matSupplier">공급처 (선택)</label>
+      <input id="matSupplier" type="text" maxlength="100" placeholder="공급처 이름">
       <label class="f">단가 (원, 선택 — 입력하면 평균단가가 자동으로 갱신됩니다)</label>
       <input id="matPrice" type="number" inputmode="decimal" placeholder="예) 15000">
       <label class="f">입고일</label>
@@ -483,6 +485,25 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
       <button class="msave" id="matSaveBtn" onclick="saveMatModal()">저장</button>
     </div>
   </div>
+</div>
+
+<!-- 입고 정보 정정: 날짜·품목·수량은 바꾸지 않는다 -->
+<div id="receiptEditModal" class="modal-bg" style="display:none" onclick="if(event.target===this)closeReceiptEdit()">
+  <form class="modal" role="dialog" aria-modal="true" aria-labelledby="receiptEditHeading" onsubmit="event.preventDefault();saveReceiptEdit()">
+    <div class="mtitle" id="receiptEditHeading">입고 정보 수정</div>
+    <div class="mdesc" id="receiptEditSummary"></div>
+    <label class="f" for="receiptEditSupplier">공급처</label>
+    <input id="receiptEditSupplier" type="text" maxlength="100" placeholder="공급처 이름">
+    <label class="f" for="receiptEditPrice" id="receiptEditPriceLabel">매입단가 (원)</label>
+    <input id="receiptEditPrice" type="number" inputmode="numeric" min="1" step="1" max="1000000000" placeholder="비워두면 단가 미입력" oninput="showReceiptEditTotal()">
+    <p class="hint" id="receiptEditTotal" aria-live="polite"></p>
+    <p class="hint">입고 이력의 매입금액만 바뀌어요. 재고 수량과 생산에 쓰는 평균단가는 그대로예요.</p>
+    <div id="receiptEditError" class="merr" role="alert"></div>
+    <div class="mbtns">
+      <button class="mcancel" type="button" onclick="closeReceiptEdit()">닫기</button>
+      <button class="msave" type="submit" id="receiptEditSave">수정 저장</button>
+    </div>
+  </form>
 </div>
 
 <!-- 원재료 추가 모달 -->
@@ -985,6 +1006,7 @@ async function commitMove(prodId, delta, entry){
     saveLocal(); render();
   }
 }
+function removeLogById(id){const log=state.logs.find(l=>l.id===id);if(log)void removeLog(log);}
 async function removeLog(log){
   if(log.kind==='assistantCancelled'){alert('취소 이력은 중복 반영 방지를 위해 유지됩니다.');return;}
   if(!confirm('이 기록을 삭제하고 재고를 되돌릴까요?')) return;
@@ -1123,6 +1145,7 @@ function openMatModal(mode){
   document.getElementById('matSelect').innerHTML = sortedMaterials().map(m=>`<option value="${m.id}">${esc(m.name)} (${esc(m.unit)})</option>`).join('');
   document.getElementById('matQty').value='';
   document.getElementById('matPrice').value='';
+  document.getElementById('matSupplier').value='';
   document.getElementById('matDate').value=todayISO();   // 입고일 기본값 = 오늘
   document.getElementById('matBuyWrap').style.display = mode==='buy' ? 'block' : 'none';
   document.getElementById('matReason').value='';
@@ -1195,6 +1218,10 @@ async function saveMatModal(){
   const matObj=state.materials.find(x=>x.id===id);
   const entry={ kind:'material', matId:id, matName:matObj?matObj.name:id, mkind:matModalMode,
     qty:delta, user:state.user, memo, ts:Date.now(), date:dLabel, dateISO:dv||todayISO() };
+  if(matModalMode==='buy'){
+    const supplier=document.getElementById('matSupplier').value.trim();
+    if(supplier)entry.supplier=supplier;
+  }
   try{
     if(matModalMode==='buy') await commitMatBuy(id, delta, unitPrice, entry);
     else await commitMatMove(id, delta, entry);
@@ -1205,6 +1232,84 @@ async function saveMatModal(){
   }finally{
     btn.disabled=false; btn.textContent='저장';
   }
+}
+
+/* ---------- 원재료 매입 정보 정정: 수량과 기존 원가 반영값 보존 ---------- */
+const receiptForm=id=>document.getElementById(id);
+let receiptTarget=null;
+function isReceipt(l){return !!l&&l.kind==='material'&&l.mkind==='buy'&&Number.isFinite(l.qty)&&l.qty>0;}
+function receiptInfo(l){
+  const old=l.receiptDetails;
+  const legacySupplier=String(l.memo||'').match(/^공급처:\s*([^\n]+)$/)?.[1]?.trim()||'';
+  const price=old?old.unitPrice:(l.unitPrice??null);
+  const total=old?old.totalCost:(l.totalCost??(price!=null?Math.round(l.qty*price):null));
+  return {price,total,supplier:old?old.supplier:(l.supplier||legacySupplier),revision:old?.revision??0,legacySupplier};
+}
+function makeReceiptCorrection(l,revision,rawPrice,supplier,by){
+  if(!isReceipt(l))throw new Error('취소됐거나 원재료 입고 기록이 아니에요.');
+  const current=receiptInfo(l);
+  if(current.revision!==revision)throw new Error('다른 사람이 먼저 수정했어요. 창을 닫고 기록을 다시 열어 주세요.');
+  supplier=supplier.trim(); rawPrice=rawPrice.trim();
+  if(supplier.length>100)throw new Error('공급처 이름을 100자 이내로 적어 주세요.');
+  const price=rawPrice===''?null:Number(rawPrice);
+  if(price!=null&&(!/^\d+$/.test(rawPrice)||!Number.isSafeInteger(price)||price<1||price>1000000000))
+    throw new Error('단가는 원 단위의 양수로 입력해 주세요.');
+  const total=price==null?null:Math.round(l.qty*price);
+  if(total!=null&&!Number.isSafeInteger(total))throw new Error('매입금액 범위를 확인해 주세요.');
+  if(current.price===price&&current.supplier===supplier)return null;
+  return {unitPrice:price,totalCost:total,supplier,revision:revision+1,editedAt:Date.now(),editedBy:by};
+}
+function openReceiptEdit(id){
+  const l=state.logs.find(x=>x.id===id);
+  if(!isReceipt(l))return;
+  const r=receiptInfo(l),unit=l.recordUnit||state.materials.find(m=>m.id===l.matId)?.unit||'단위';
+  receiptTarget={id,revision:r.revision,qty:l.qty};
+  receiptForm('receiptEditSummary').textContent=(l.dateISO||l.date)+' · '+l.matName+' · '+l.qty.toLocaleString()+' '+unit;
+  receiptForm('receiptEditPriceLabel').textContent=unit+'당 매입단가 (원)';
+  receiptForm('receiptEditSupplier').value=r.supplier;
+  receiptForm('receiptEditPrice').value=r.price??'';
+  receiptForm('receiptEditError').textContent='';
+  receiptForm('receiptEditModal').style.display='flex';
+  showReceiptEditTotal();
+}
+function showReceiptEditTotal(){
+  const raw=receiptForm('receiptEditPrice').value;
+  const p=Number(raw);
+  receiptForm('receiptEditTotal').textContent=receiptTarget&&/^\d+$/.test(raw)&&p>0?'매입금액: '+Math.round(receiptTarget.qty*p).toLocaleString()+'원':'매입금액: 미입력';
+}
+function closeReceiptEdit(){
+  if(receiptForm('receiptEditSave').disabled)return;
+  receiptTarget=null;receiptForm('receiptEditModal').style.display='none';
+}
+async function commitReceiptDetails(target,price,supplier,by){
+  if(FS){
+    const ref=FS.doc(FS.db,'logs',target.id);
+    return FS.runTransaction(FS.db,async tx=>{
+      const snap=await tx.get(ref);
+      const patch=makeReceiptCorrection(snap.exists()?snap.data():null,target.revision,price,supplier,by);
+      if(patch)tx.update(ref,{receiptDetails:patch});
+      return !!patch;
+    });
+  }
+  if(useFB)throw new Error('공용 재고에 연결되지 않았어요. 다시 연결하고 시도해 주세요.');
+  const record=state.logs.find(l=>l.id===target.id);
+  const patch=makeReceiptCorrection(record,target.revision,price,supplier,by);
+  if(patch){record.receiptDetails=patch;saveLocal();render();}
+  return !!patch;
+}
+async function saveReceiptEdit(){
+  if(!receiptTarget)return;
+  const btn=receiptForm('receiptEditSave'),err=receiptForm('receiptEditError');
+  if(btn.disabled)return;
+  err.textContent='';
+  if(receiptForm('receiptEditPrice').validity?.badInput){err.textContent='단가를 숫자로 입력해 주세요.';return;}
+  btn.disabled=true;btn.textContent='저장 중…';
+  try{
+    await commitReceiptDetails(receiptTarget,receiptForm('receiptEditPrice').value,receiptForm('receiptEditSupplier').value,state.user);
+    btn.disabled=false;
+    closeReceiptEdit();
+  }catch(e){err.textContent=e.message||'입고 정보 수정에 실패했어요.';}
+  finally{btn.disabled=false;btn.textContent='수정 저장';}
 }
 
 /* ---------- 긴 스틱 자체 가공: 우피 차감 + 중간재고 증가 + 이력 ---------- */
@@ -1874,11 +1979,15 @@ function render(){
     if(l.kind==='assistantCancelled')return `<div class="card log"><span class="tag out">취소</span><div class="li"><b>${esc(l.pname)}</b><small>${esc(l.date)} · ${esc(l.user)} · ${esc(l.memo)}</small></div></div>`;
     if(l.kind==='material'){
       const plus=l.qty>=0;
+      const r=isReceipt(l)?receiptInfo(l):null;
       return `<div class="card log">
         <span class="tag ${plus?'in':'out'}">${l.mkind==='buy'?'매입':l.mkind==='make'?'가공':'조정'}</span>
-        <div class="li"><b>${esc(l.matName)}</b><small>${esc(l.date)} · ${esc(l.user)}${l.mkind==='make'?' · '+esc(l.sourceMatName)+' '+esc(l.inputKg)+'kg 투입':''}${l.unitPrice?' · 단가 '+l.unitPrice.toLocaleString()+'원':''}${l.memo?' · '+esc(l.memo):''}</small></div>
+        <div class="li"><b>${esc(l.matName)}</b><small>${esc(l.date)} · ${esc(l.user)}${l.mkind==='make'?' · '+esc(l.sourceMatName)+' '+esc(l.inputKg)+'kg 투입':''}${r?.supplier?' · '+esc(r.supplier):''}${r?.price!=null?' · 단가 '+r.price.toLocaleString()+'원':''}${r?.total!=null?' · 매입 '+r.total.toLocaleString()+'원':''}${l.memo&&!r?.legacySupplier?' · '+esc(l.memo):''}</small></div>
         <span class="amt ${plus?'in':'out'}">${plus?'+':''}${l.qty}</span>
-        <button class="del" onclick='removeLog(${JSON.stringify(l).replace(/'/g,"&#39;")})'>✕</button>
+        <div style="display:grid;gap:5px">
+          ${r?`<button type="button" class="del" style="width:auto;padding:6px 8px" data-id="${esc(l.id)}" onclick="openReceiptEdit(this.dataset.id)">수정</button>`:''}
+          <button type="button" class="del" data-log-id="${esc(l.id)}" onclick="removeLogById(this.dataset.logId)" aria-label="입고 또는 가공 기록 삭제">✕</button>
+        </div>
       </div>`;
     }
     const tagCls = l.type==='out' ? 'out' : (l.type==='adj' ? (l.qty>=0?'in':'out') : 'in');
@@ -1937,7 +2046,7 @@ async function exportCSV(){
   let logs=state.logs;
   if(FS){const snapshot=await FS.getDocs(FS.collection(FS.db,'logs'));logs=snapshot.docs.map(d=>({id:d.id,...d.data()}));}
   const rows=[['날짜','제품 또는 원재료','유형','수량','판매처','담당','메모','개당제조원가','수율(%)','입고단가','매입금액']];
-  logs.filter(l=>l.kind!=='dailyCheck').sort((a,b)=>b.ts-a.ts).forEach(l=>rows.push([l.dateISO||l.date,l.pname||l.matName,l.kind==='assistantCancelled'?'비서기록취소':l.kind==='material'?(l.mkind==='buy'?'원재료매입':l.mkind==='make'?'긴 스틱 자체 가공':'원재료조정'):(l.type==='in'?'입고':(l.type==='out'?'출고':'조정')),l.qty,l.chan||'',l.user,l.mkind==='make'?l.sourceMatName+' '+l.inputKg+'kg 투입'+(l.memo?' · '+l.memo:''):l.memo||'',l.unitCost??'',l.yieldPct??'',l.unitPrice??'',l.totalCost??'']));
+  logs.filter(l=>l.kind!=='dailyCheck').sort((a,b)=>b.ts-a.ts).forEach(l=>{const r=isReceipt(l)?receiptInfo(l):null; const memo=r?[r.supplier?'공급처: '+r.supplier:'',r.legacySupplier?'':l.memo].filter(Boolean).join(' · '):l.memo||'';rows.push([l.dateISO||l.date,l.pname||l.matName,l.kind==='assistantCancelled'?'비서기록취소':l.kind==='material'?(l.mkind==='buy'?'원재료매입':l.mkind==='make'?'긴 스틱 자체 가공':'원재료조정'):(l.type==='in'?'입고':(l.type==='out'?'출고':'조정')),l.qty,l.chan||'',l.user,l.mkind==='make'?l.sourceMatName+' '+l.inputKg+'kg 투입'+(l.memo?' · '+l.memo:''):memo,l.unitCost??'',l.yieldPct??'',r?(r.price??''):(l.unitPrice??''),r?(r.total??''):(l.totalCost??'')]);});
   const csv='\uFEFF'+rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='펫포커스_입출고_'+todayISO()+'.csv'; a.click();
