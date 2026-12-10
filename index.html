@@ -266,6 +266,15 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
 .pt-panel{margin:0 0 22px;border-top:3px solid var(--brand)}.pt-note{margin:14px 20px;font-size:11px;line-height:1.9;color:var(--sub)}.pt-task-detail{margin-top:10px}.pt-task-detail summary{cursor:pointer;color:var(--brand);font-size:12px;padding:8px 0}.pt-panel .wb-item p{white-space:normal}
 </style>
 
+<style>
+  #fieldStockNow{margin:0 0 14px;padding:13px 14px}
+  #fieldStockNow h2{margin:0 0 3px;font-size:17px}
+  #fieldStockNow p{margin:0 0 8px;color:var(--sub);font-size:12px}
+  #fieldStockList{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);column-gap:18px}
+  .field-stock-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line,#e6e9ef);font-size:14px}
+  .field-stock-row strong{font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  @media(min-width:650px){#fieldStockList{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
 </head>
 <body class="workview">
 
@@ -288,6 +297,12 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
 <!-- 현장 첫 화면: 빠른 기록과 작업판을 분리 -->
 <section class="tab on" id="t-today">
   <div id="fieldHome" class="pagehead"><div><h1>현장 기록</h1><p>무엇을 기록할까요?</p></div></div>
+  <section class="card" id="fieldStockNow" aria-labelledby="fieldStockHeading">
+    <h2 id="fieldStockHeading">공장 재고 한눈에</h2>
+    <p>입고·생산·출고 기록 기준 · 실사 수량 아님</p>
+    <p id="fieldStockStatus" role="status">재고를 불러오는 중이에요.</p>
+    <ul id="fieldStockList" aria-label="품목별 장부 재고"></ul>
+  </section>
   <div class="launchgrid field-launches" aria-label="바로 기록">
     <button type="button" class="launch in" onclick="openMatModal('buy')"><strong>입고</strong><small>원물·자재</small></button>
     <button type="button" class="launch prod" onclick="go('cost')"><strong>생산</strong><small>가공·포장</small></button>
@@ -1959,7 +1974,23 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;
 function jumpTo(id){ document.getElementById('mProd').value=id; setType('in'); go('move'); updatePreview(); }
 
 /* ---------- render ---------- */
+function renderFieldStock(){
+  const list=document.getElementById('fieldStockList');
+  const status=document.getElementById('fieldStockStatus');
+  const priority=p=>String(p.id)==='1'?0:String(p.id)==='3'?1:2;
+  const products=[...state.products].sort((a,b)=>priority(a)-priority(b));
+  status.hidden=products.length>0;
+  if(!products.length)status.textContent='표시할 재고 기록이 없어요.';
+  list.innerHTML=products.map(p=>{
+    const n=typeof p.stock==='number'&&Number.isFinite(p.stock)?p.stock:null;
+    const unit=unitInfo(p.name).unit==='box'?'박스':'개';
+    const qty=n===null?'미확인':`${n.toLocaleString('ko-KR')} ${unit}`;
+    return `<li class="field-stock-row"><span>${esc(p.name)}</span><strong>${qty}</strong></li>`;
+  }).join('');
+}
+
 function render(){
+  renderFieldStock();
   renderDashboard();
   renderWorkBoard();
   // stock — 대분류(자체생산 / 맘엔펫 납품)로 그룹
