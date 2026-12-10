@@ -293,6 +293,13 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
     <button type="button" class="launch prod" onclick="go('cost')"><strong>생산</strong><small>가공·포장</small></button>
     <button type="button" class="launch out" onclick="go('move');setType('out')"><strong>출고</strong><small>보낸 제품</small></button>
   </div>
+  <section class="card" id="privateCoupangStock" aria-labelledby="privateCoupangHeading" style="margin:0 0 14px;padding:14px" hidden>
+    <h2 id="privateCoupangHeading" style="margin:0 0 8px;font-size:15px">쿠팡 창고 판매 가능</h2>
+    <p id="privateCoupangStatus" role="status" style="margin:5px 0;color:var(--sub)">구글 계정으로 로그인하면 확인할 수 있어요.</p>
+    <div id="privateCoupangCounts" hidden></div>
+    <button id="privateCoupangLogin" type="button">구글로 보기</button>
+    <button id="privateCoupangLogout" type="button" hidden>닫고 로그아웃</button>
+  </section>
   <details id="fieldMore" class="field-more">
     <summary><strong>더보기</strong><span>포팀이 이어할 일 · 작업판</span></summary>
     <div class="field-workboard">
@@ -2428,6 +2435,61 @@ document.addEventListener('change',e=>{const tab=e.target.closest('#t-move,#t-co
 showDraftNotice();
 setUser(localStorage.getItem('pf_user')==='동생'?'동생':'형');
 setType('out'); calcCost(); initStore().then(initWorkStore).catch(()=>{workMode='error';workError='초기화하지 못했습니다. 새로고침 후 연결을 확인해주세요.';renderWorkBoard();});
+</script>
+<script type="module">
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDerN4DA5s3cobC4kFtPXvJ0z0Yyzgek5Q",
+  authDomain: "petfocus-8e28a.firebaseapp.com",
+  projectId: "petfocus-8e28a",
+  storageBucket: "petfocus-8e28a.firebasestorage.app",
+  messagingSenderId: "344701591376",
+  appId: "1:344701591376:web:c827ef1c497676e6981655"
+};
+
+const coupangPanel=document.getElementById('privateCoupangStock');
+const cStatus=document.getElementById('privateCoupangStatus');
+const cCounts=document.getElementById('privateCoupangCounts');
+const cLogin=document.getElementById('privateCoupangLogin');
+const cLogout=document.getElementById('privateCoupangLogout');
+const {initializeApp}=await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js');
+const ai=await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
+const fi=await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
+const cApp=initializeApp(FIREBASE_CONFIG,'petfocus-private-coupang');
+const cAuth=ai.initializeAuth(cApp,{persistence:ai.browserSessionPersistence,popupRedirectResolver:ai.browserPopupRedirectResolver});
+const cDb=fi.getFirestore(cApp); const cDoc=fi.doc(cDb,'coupangPrivateV1','latest');
+let detach=null, shownSnapshot=null;
+function renderCoupang(data) {
+  const updated=data?.updatedAt?.toDate?.();
+  if(!updated||!Number.isFinite(+updated)||!Number.isSafeInteger(data?.PP70)||data.PP70<0||!Number.isSafeInteger(data?.CT70)||data.CT70<0 || Date.now()- +updated < -5*60000) return false;
+  cCounts.replaceChildren();
+  for(const [name,key] of [['퓨어 70g','PP70'],['회오리 70g','CT70']]){
+    const row=document.createElement('div');row.textContent=name+' '+data[key].toLocaleString('ko-KR')+'개';cCounts.append(row);
+  }
+  const shown=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'}).format(updated);
+  cStatus.textContent=(Date.now()- +updated>50*60000?'갱신 지연 · 마지막 조회 ':'마지막 조회 ')+shown;
+  cCounts.hidden=false;return true;
+}
+ai.onAuthStateChanged(cAuth,user=>{
+  if(detach){detach();detach=null;}
+  shownSnapshot=null;
+  cCounts.replaceChildren(); cCounts.hidden=true;
+  cLogin.hidden=!!user; cLogout.hidden=!user;
+  if(!user){cStatus.textContent='구글 계정으로 로그인하면 확인할 수 있어요.';return;}
+  cStatus.textContent='쿠팡 창고 재고를 불러오는 중이에요.';
+  detach=fi.onSnapshot(cDoc,s=>{
+    if(cAuth.currentUser?.uid!==user.uid)return;
+    shownSnapshot=s.exists()?s.data():null;
+    if(!shownSnapshot||!renderCoupang(shownSnapshot)){cCounts.hidden=true;cStatus.textContent='아직 저장된 쿠팡 조회 결과가 없어요.';}
+  },()=>{if(cAuth.currentUser?.uid!==user.uid)return;shownSnapshot=null;cCounts.replaceChildren();cCounts.hidden=true;cStatus.textContent='허용된 계정이 아니거나 조회할 수 없어요.';});
+});
+cLogin.onclick=async()=>{
+  try{const p=new ai.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});await ai.signInWithPopup(cAuth,p);}
+  catch(e){ cStatus.textContent=e?.code==='auth/popup-blocked'?'팝업이 막혔어요. 재고앱 주소를 사파리나 크롬에서 열고 다시 눌러 주세요.':'구글 로그인을 완료하지 못했어요.'; }
+};
+cLogout.onclick=()=>ai.signOut(cAuth);
+setInterval(()=>{if(shownSnapshot && cAuth.currentUser)renderCoupang(shownSnapshot);},60000);
+coupangPanel.hidden=false;
+
 </script>
 </body>
 </html>
