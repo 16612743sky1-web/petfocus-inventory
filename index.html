@@ -217,7 +217,15 @@ nav button.sel{color:var(--brand)}
 .field-more .field-workboard{padding-top:14px}
 .field-workboard .wb-head{padding-top:18px}
 @media(min-width:680px){.field-launches .launch{min-height:102px}.field-launches .launch strong{font-size:23px}}
-.mat-optional{margin:14px 0 0}
+.mat-optional{margin:10px 0 0}
+.mat-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px}
+.mat-quick button,.mat-add-qty button,.mat-price-mode button{font:inherit;font-weight:700;min-height:44px;border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:10px;cursor:pointer;padding:8px}
+.mat-quick button.sel,.mat-price-mode button.sel{background:var(--brand);color:white;border-color:var(--brand)}
+.mat-add-qty,.mat-price-mode{display:flex;gap:8px;margin:8px 0}
+.mat-add-qty button,.mat-price-mode button{flex:1}
+#matBuyDate .datebar{margin-top:6px}
+#matPreview{white-space:pre-line;line-height:1.5}
+#matBuyDate[hidden],#matQuick[hidden],#matAddQty[hidden],#matPriceSection[hidden]{display:none}
 .mat-optional>summary{padding:12px 10px;min-height:44px;cursor:pointer;font-size:13px;font-weight:700;background:var(--bg);border-radius:10px}
 .mat-optional>summary span{margin-left:8px;color:var(--sub);font-weight:500}
 .mat-adjust-label{font-size:13px;font-weight:700;margin:14px 0 7px}
@@ -522,31 +530,41 @@ body.workview .wrap,body.workview .hd,body.workview .userbar{max-width:1160px}bo
     <div class="mtitle" id="matTitle">원재료 매입</div>
     <div class="mdesc" id="matDesc"></div>
     <label class="f" for="matSelect">품목</label>
-    <select id="matSelect" onchange="onMatSelectChange()"></select>
+    <div id="matQuick" class="mat-quick" aria-label="주요 원재료 선택" hidden></div>
+    <select id="matSelect" onchange="onMatSelectChange()" aria-label="모든 원재료 선택"></select>
+    <div id="matBuyDate" hidden>
+      <label class="f" for="matDate">입고일</label>
+      <div class="datebar">
+        <button type="button" class="dq" onclick="setMatDate(0)">오늘</button>
+        <button type="button" class="dq" onclick="setMatDate(-1)">어제</button>
+        <input id="matDate" type="date" oninput="refreshMatDateLabel()" required>
+      </div>
+      <p class="hint" id="matDateShort"></p>
+    </div>
     <div class="mseg" id="matModeSeg" style="display:none">
       <button type="button" data-m="delta" onclick="setMatAdjMode('delta')">± 증감</button>
       <button type="button" data-m="set" class="sel" onclick="setMatAdjMode('set')">= 직접 입력</button>
     </div>
     <label class="f" id="matQtyLabel" for="matQty">수량</label>
     <input id="matQty" type="number" inputmode="decimal" step="0.1" placeholder="0" oninput="updateMatPreview()">
-    <div id="matPreview" class="mpreview"></div>
+    <div id="matAddQty" class="mat-add-qty" hidden>
+      <button type="button" onclick="addMatQty(10)">+10kg</button><button type="button" onclick="addMatQty(50)">+50kg</button><button type="button" onclick="addMatQty(100)">+100kg</button>
+    </div>
+    <div id="matPriceSection" hidden>
+      <label class="f" for="matPrice">매입금액 (선택)</label>
+      <div class="mat-price-mode" id="matPriceMode"><button type="button" data-mode="unit" onclick="setMatPriceMode('unit')">단가</button><button type="button" data-mode="total" onclick="setMatPriceMode('total')">총액</button></div>
+      <input id="matPrice" type="number" inputmode="decimal" min="0" step="any" placeholder="단가 (원)" oninput="refreshMatPriceLabel()">
+      <p class="hint" id="matPriceShort" aria-live="polite"></p>
+      <label class="mat-vat"><input id="matVat" type="checkbox" onchange="updateMatPreview()"> 입력 금액에 부가세 미포함 (10% 별도)</label>
+    </div>
     <details id="matBuyWrap" class="mat-optional">
-      <summary>상세 입력 <span id="matDateShort"></span><span id="matSupplierShort"></span><span id="matPriceShort"></span></summary>
+      <summary>공급처·메모 (선택) <span id="matSupplierShort"></span></summary>
       <label class="f" for="matSupplier">공급처 (선택)</label>
       <input id="matSupplier" type="text" maxlength="100" placeholder="공급처 이름" oninput="onMatSupplierInput()">
-      <label class="f" for="matPrice">단가 (원, 선택)</label>
-      <p class="hint">입력한 단가는 원재료 평균단가에 반영돼요.</p>
-      <input id="matPrice" type="number" inputmode="decimal" placeholder="예) 15000" oninput="refreshMatPriceLabel()">
-      <label class="mat-vat"><input id="matVat" type="checkbox" onchange="updateMatPreview()"> 단가에 부가세 미포함 (부가세 10% 별도 계산)</label>
-      <label class="f" for="matDate">입고일</label>
-      <div class="datebar">
-        <button type="button" class="dq" onclick="setMatDate(0)">오늘</button>
-        <button type="button" class="dq" onclick="setMatDate(-1)">어제</button>
-        <input id="matDate" type="date" oninput="refreshMatDateLabel()">
-      </div>
       <label class="f" for="matReason">메모 (선택)</label>
       <input id="matReason" type="text" placeholder="필요한 내용만 적어요">
     </details>
+    <div id="matPreview" class="mpreview" aria-live="polite"></div>
     <div class="mat-adjust-label" id="matReasonLabel">조정 사유 (필수)</div>
     <div class="chips" id="matReasonChips" style="display:none"></div>
     <input id="matReasonOther" type="text" placeholder="사유를 직접 입력하세요" style="display:none;margin-top:8px">
@@ -1197,9 +1215,9 @@ async function commitMatMove(id, delta, entry){
    그래서 Firestore 모드에서는 runTransaction으로 원자적 read-modify-write를 한다
    (두 사람이 동시에 같은 원재료를 매입해도 손실 갱신 없음). 단가 없이 수량만 매입하면
    기존처럼 increment 배치만 쓴다. */
-async function commitMatBuy(id, qty, unitPrice, entry){
+async function commitMatBuy(id, qty, unitPrice, entry, exactTotal=null){
   if(!(unitPrice>0)) return commitMatMove(id, qty, entry); // 단가 없으면 기존 경로 그대로
-  const totalCost = qty*unitPrice;
+  const totalCost = exactTotal??qty*unitPrice;
   entry.unitPrice = unitPrice; entry.totalCost = totalCost;
   if(FS){
     await FS.runTransaction(FS.db, async (tx)=>{
@@ -1237,7 +1255,13 @@ function openMatModal(mode){
   document.getElementById('matPrice').value='';
   document.getElementById('matSupplier').value='';
   document.getElementById('matVat').checked=false;
-  document.getElementById('matDate').value=todayISO();   // 입고일 기본값 = 오늘
+  const receiptDate=document.getElementById('matDate');
+  receiptDate.max=receiptDay(0);receiptDate.value=receiptDay(0);
+  document.getElementById('matBuyDate').hidden=mode!=='buy';
+  document.getElementById('matPriceSection').hidden=mode!=='buy';
+  document.getElementById('matAddQty').hidden=true;
+  matPriceMode='unit';renderMatPriceMode();
+  renderMatQuick();
   const matMore=document.getElementById('matBuyWrap');
   matMore.open=false;
   matMore.style.display=mode==='buy' ? 'block' : 'none';
@@ -1251,12 +1275,62 @@ function openMatModal(mode){
   matReasonSel=null;
   if(mode==='adj') renderReasonChips('matReasonChips');
   document.getElementById('matErr').textContent='';
+  document.getElementById('matSaveBtn').textContent=mode==='buy'?'입고 저장':'저장';
   setMatAdjMode('set');
   document.getElementById('matModal').style.display='flex';
 }
 function closeMatModal(){ document.getElementById('matModal').style.display='none'; }
 /* 원재료 조정 방식: 'set'(현재고를 입력값으로) | 'delta'(입력값만큼 증감). 매입 모드에선 쓰지 않음 */
-let matAdjMode='set';
+let matAdjMode='set', matPriceMode='unit';
+function receiptDay(offset=0){
+  return new Date(Date.now()+9*3600000+offset*86400000).toISOString().slice(0,10);
+}
+function validReceiptDay(day){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||day>receiptDay())return false;
+  const d=new Date(day+'T00:00:00Z');
+  return Number.isFinite(+d)&&d.toISOString().slice(0,10)===day;
+}
+function matQuickLabel(m){
+  if(m.name==='우피 (원물)'||m.id==='woopi')return '우피';
+  if(isStickRaw(m))return '스틱 원물';
+  if(m.name==='닭가슴살')return 'CK (닭가슴살)';
+  if(m.name==='닭안심')return '닭안심';
+  return null;
+}
+function renderMatQuick(){
+  const box=document.getElementById('matQuick'),sel=document.getElementById('matSelect');
+  const mats=sortedMaterials().filter(m=>matQuickLabel(m));
+  box.hidden=matModalMode!=='buy'||!mats.length;box.replaceChildren();
+  if(box.hidden)return;
+  for(const m of mats){
+    const b=document.createElement('button');b.type='button';b.textContent=matQuickLabel(m);
+    b.classList.toggle('sel',sel.value===m.id);b.setAttribute('aria-pressed',String(sel.value===m.id));
+    b.addEventListener('click',()=>{sel.value=m.id;onMatSelectChange();});
+    box.appendChild(b);
+  }
+}
+function addMatQty(delta){
+  const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
+  if(matModalMode!=='buy'||!m||!['kg','킬로그램'].includes(m.unit))return;
+  const el=document.getElementById('matQty');el.value=fmtN((Number(el.value)||0)+delta);updateMatPreview();
+}
+function renderMatPriceMode(){
+  document.querySelectorAll('#matPriceMode button').forEach(b=>{b.classList.toggle('sel',b.dataset.mode===matPriceMode);b.setAttribute('aria-pressed',String(b.dataset.mode===matPriceMode));});
+  document.getElementById('matPrice').placeholder=matPriceMode==='unit'?'단위당 단가 (원)':'총 매입금액 (원)';
+}
+function setMatPriceMode(mode){
+  if(mode===matPriceMode)return;
+  const price=document.getElementById('matPrice'),q=Number(document.getElementById('matQty').value),v=Number(price.value);
+  if(price.value!==''&&v>0&&q>0)price.value=mode==='total'?Number((v*q).toFixed(6)):Number((v/q).toFixed(6));
+  else price.value='';
+  matPriceMode=mode;renderMatPriceMode();refreshMatPriceLabel();
+}
+function matPriceValues(q){
+  const raw=document.getElementById('matPrice').value, v=Number(raw);
+  if(raw===''||v===0)return {unit:0,total:0};
+  if(!Number.isFinite(v)||v<0||!Number.isFinite(q)||q<=0)return null;
+  return matPriceMode==='total'?{unit:v/q,total:v}:{unit:v,total:v*q};
+}
 function setMatAdjMode(m){
   matAdjMode=m;
   document.querySelectorAll('#matModeSeg button').forEach(b=>b.classList.toggle('sel',b.dataset.m===m));
@@ -1278,8 +1352,10 @@ function onMatSelectChange(){
     updateMatBuyQtyLabel();
     const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
     document.getElementById('matSupplier').value=(m?.vendor||'').trim();
+    matPriceMode='unit';renderMatPriceMode();
     document.getElementById('matPrice').value=m?.defaultBuyPrice??'';
     document.getElementById('matVat').checked=m?.buyVatRate===10;
+    renderMatQuick();
     refreshMatSupplierLabel();
     refreshMatPriceLabel();
   }
@@ -1288,15 +1364,13 @@ function onMatSupplierInput(){
   const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
   const price=document.getElementById('matPrice'), supplier=document.getElementById('matSupplier').value.trim();
   if(m && supplier!==(m.vendor||'').trim()){
-    if(m.defaultBuyPrice!=null && Number(price.value)===m.defaultBuyPrice)price.value='';
+    if(matPriceMode==='unit'&&m.defaultBuyPrice!=null&&Number(price.value)===m.defaultBuyPrice)price.value='';
     document.getElementById('matVat').checked=false;
   }
   refreshMatSupplierLabel();
   refreshMatPriceLabel();
 }
 function refreshMatPriceLabel(){
-  const value=Number(document.getElementById('matPrice').value);
-  document.getElementById('matPriceShort').textContent=value>0&&Number.isFinite(value)?'· '+value.toLocaleString('ko-KR')+'원':'';
   if(matModalMode==='buy')updateMatPreview();
 }
 function refreshMatSupplierLabel(){
@@ -1309,8 +1383,9 @@ function updateMatBuyQtyLabel(){
 }
 function refreshMatDateLabel(){
   const input=document.getElementById('matDate');
-  const value=input.value||todayISO();
-  document.getElementById('matDateShort').textContent=(value===todayISO()?'오늘 · ':value===isoDate(-1)?'어제 · ':'')+value.slice(5).replace('-','.');
+  const value=input.value;
+  document.getElementById('matDateShort').textContent=!value?'입고일 선택':!validReceiptDay(value)?'오늘 이후 날짜는 선택할 수 없어요.':(value===receiptDay()?'오늘 · ':value===receiptDay(-1)?'어제 · ':'')+value;
+  if(matModalMode==='buy')updateMatPreview();
 }
 function receiptPayment(total){
   if(!Number.isFinite(total)||total<=0)return null;
@@ -1321,9 +1396,15 @@ function updateMatPreview(){
   const el=document.getElementById('matPreview');
   if(matModalMode!=='adj'){
     const qty=Number(document.getElementById('matQty').value);
-    const price=Number(document.getElementById('matPrice').value);
-    const pay=qty>0&&price>0&&document.getElementById('matVat').checked?receiptPayment(qty*price):null;
-    el.textContent=pay?'부가세 포함 합계 '+pay.total.toLocaleString('ko-KR')+'원 · 공급가 '+pay.supply.toLocaleString('ko-KR')+'원 + 부가세 '+pay.vat.toLocaleString('ko-KR')+'원':'';
+    const m=state.materials.find(x=>x.id===document.getElementById('matSelect').value);
+    const day=document.getElementById('matDate').value;
+    document.getElementById('matAddQty').hidden=!m||!['kg','킬로그램'].includes(m.unit);
+    const pv=matPriceValues(qty);
+    const pay=pv?.total>0&&document.getElementById('matVat').checked?receiptPayment(pv.total):null;
+    document.getElementById('matPriceShort').textContent=pv?.total>0?'단가 '+pv.unit.toLocaleString('ko-KR',{maximumFractionDigits:2})+'원 · 총액 '+pv.total.toLocaleString('ko-KR',{maximumFractionDigits:2})+'원'+(pay?' · 부가세 포함 '+pay.total.toLocaleString('ko-KR')+'원':''):'';
+    if(!m){el.textContent='입고할 원재료를 선택하세요.';return;}
+    const u=m.unit||'',cur=m.stock||0;
+    el.textContent=qty>0&&Number.isFinite(qty)?'저장하면: '+m.name+' '+fmtN(cur)+u+' → '+fmtN(cur+qty)+u+' (+'+fmtN(qty)+u+')\n입고일: '+(validReceiptDay(day)?day:'날짜 확인 필요'):'현재 장부 재고: '+m.name+' '+fmtN(cur)+u;
     return;
   }
   const id=document.getElementById('matSelect').value;
@@ -1338,7 +1419,8 @@ function fmtN(n){ return Math.round(n*1000)/1000; }
 async function saveMatModal(){
   const id=document.getElementById('matSelect').value;
   const qRaw=parseFloat(document.getElementById('matQty').value);
-  const unitPrice = matModalMode==='buy' ? (parseFloat(document.getElementById('matPrice').value)||0) : 0;
+  const priceValues=matModalMode==='buy'?matPriceValues(qRaw):{unit:0,total:0};
+  const unitPrice=priceValues?.unit??0;
   let memo;
   if(matModalMode==='buy'){
     memo = document.getElementById('matReason').value.trim();
@@ -1351,7 +1433,9 @@ async function saveMatModal(){
   if(isSet){
     if(isNaN(qRaw)||qRaw<0){ err.textContent='0 이상의 실제 수량을 입력하세요'; return; }
   }else if(!qRaw){ err.textContent='0이 아닌 수량을 입력하세요'; return; }
-  if(matModalMode==='buy' && qRaw<=0){ err.textContent='매입 수량은 0보다 커야 합니다'; return; }
+  if(matModalMode==='buy' && (!Number.isFinite(qRaw)||qRaw<=0)){ err.textContent='매입 수량은 0보다 커야 합니다'; return; }
+  if(matModalMode==='buy'&&!validReceiptDay(document.getElementById('matDate').value)){err.textContent='입고일을 확인하세요. 미래 날짜는 저장할 수 없어요.';return;}
+  if(matModalMode==='buy'&&(!priceValues||document.getElementById('matPrice').validity.badInput||!Number.isFinite(priceValues.total)||!Number.isFinite(priceValues.unit))){err.textContent='금액을 확인하세요.';return;}
   if(matModalMode==='adj' && !memo){ err.textContent='조정 사유를 선택하세요'; return; }
   // 직접 입력은 현재고와의 차이를 delta로 바꿔 increment로 반영(HARD RULE 4)
   const delta = matModalMode==='buy' ? Math.abs(qRaw) : (isSet ? fmtN(qRaw-matStock(id)) : qRaw);
@@ -1370,14 +1454,14 @@ async function saveMatModal(){
     if(document.getElementById('matVat').checked)entry.vatRate=10;
   }
   try{
-    if(matModalMode==='buy') await commitMatBuy(id, delta, unitPrice, entry);
+    if(matModalMode==='buy') await commitMatBuy(id, delta, unitPrice, entry, priceValues.total);
     else await commitMatMove(id, delta, entry);
     closeMatModal();
   }catch(e){
     console.error('원재료 저장 실패',e);
     err.textContent='저장 실패 — 네트워크·권한을 확인하세요';
   }finally{
-    btn.disabled=false; btn.textContent='저장';
+    btn.disabled=false; btn.textContent=matModalMode==='buy'?'입고 저장':'저장';
   }
 }
 
@@ -1885,7 +1969,7 @@ async function saveDailyReview(key,status){
 }
 function openDailyEntry(key){
   const day=document.getElementById('dashDate').value||todayISO();
-  if(key==='mat'){go('materials');openMatModal('buy');document.getElementById('matDate').value=day;return;}
+  if(key==='mat'){go('materials');openMatModal('buy');document.getElementById('matDate').value=day;refreshMatDateLabel();return;}
   if(key==='prod'){go('cost');document.getElementById('bDate').value=day;document.getElementById('b_prod').scrollIntoView({block:'center'});return;}
   go('move');setType('out');document.getElementById('mDate').value=day;
 }
@@ -2428,7 +2512,7 @@ function todayISO(){ return isoDate(0); }
 /* 이력에 남기는 날짜 표시(MM.DD) — 모든 기록이 같은 형식을 쓰도록 이 함수만 거친다 */
 function dateLabel(iso){ return (iso||todayISO()).slice(5).replace('-','.'); }
 function setDate(off){ document.getElementById('mDate').value=isoDate(off); }
-function setMatDate(off){ document.getElementById('matDate').value=isoDate(off);refreshMatDateLabel(); }
+function setMatDate(off){ document.getElementById('matDate').value=receiptDay(off);refreshMatDateLabel(); }
 document.getElementById('today').textContent=new Date().toLocaleDateString('ko-KR',{year:'2-digit',month:'2-digit',day:'2-digit'})+' 기준';
 document.getElementById('mDate').value=todayISO();
 document.getElementById('bDate').value=todayISO();
